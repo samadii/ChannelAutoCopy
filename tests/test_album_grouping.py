@@ -1,5 +1,12 @@
 import asyncio
+import os
 import unittest
+
+# main.py reads its runtime settings at import time; provide harmless test values.
+os.environ.setdefault("APP_ID", "1")
+os.environ.setdefault("API_HASH", "test")
+os.environ.setdefault("FROM_CHANNEL", "-1001")
+os.environ.setdefault("TO_CHANNEL", "-1002")
 
 from main import iter_message_groups, item_key
 
