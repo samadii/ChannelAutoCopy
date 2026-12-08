@@ -43,7 +43,7 @@ async def send_message(client, message, destination):
     if isinstance(media, (MessageMediaPhoto, MessageMediaDocument)):
         await client.send_file(
             destination,
-            message,
+            media,
             caption=message.message or None,
             formatting_entities=message.entities,
         )
@@ -159,6 +159,9 @@ async def main():
 
     if not FROM_CHANNELS or not TO_CHANNELS:
         raise RuntimeError("FROM_CHANNEL and TO_CHANNEL must not be empty.")
+
+    if set(FROM_CHANNELS).intersection(TO_CHANNELS):
+        raise ValueError("A channel cannot be both a source and a destination.")
 
     if MODE not in ("live", "past"):
         raise ValueError("MODE must be either 'live' or 'past'.")
