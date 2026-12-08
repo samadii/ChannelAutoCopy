@@ -23,7 +23,7 @@
             "value": ""
         },
         "MODE": {
-            "description": "Forwarding mode: live (new posts) or past (existing posts).",
+            "description": "Forwarding mode: live, past, or past_live (history first, then continuous live updates).",
             "value": "live"
         },
         "PAST_START_ID": {
