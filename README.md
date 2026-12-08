@@ -1,6 +1,10 @@
-# ChannelAutoForward
+# ChannelAutoCopy
 
 A lightweight Telegram channel copier built with Telethon. It copies posts without the forwarded label and supports multiple source and destination channels.
+
+## Deploy to Heroku
+
+[![Deploy](https://www.herokucdn.com/deploy/button.svg)](https://heroku.com/deploy?template=https://github.com/samadii/ChannelAutoCopy)
 
 ## Features
 
