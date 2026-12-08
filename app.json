@@ -1,26 +1,50 @@
 {
     "name": "Channel Auto Forward",
-    "description": "Telegram Bot To Forward Msg.",
+    "description": "Automatically copy new or previous Telegram channel posts.",
     "env": {
         "API_HASH": {
-            "description": "You API HASH from my.telegram.org",
+            "description": "Your API Hash from my.telegram.org",
             "value": ""
         },
         "APP_ID": {
-            "description": "You API ID from my.telegram.org",
+            "description": "Your API ID from my.telegram.org",
             "value": ""
         },
         "SESSION": {
-            "description": "enter your Telethon string session, you can get it from @stringsessionbot.",
+            "description": "Your Telethon user StringSession.",
             "value": ""
         },
         "FROM_CHANNEL": {
-            "description": "enter the channel ID(s) here, separate by space, get it from @chnlidbot",
+            "description": "Source channel ID(s), separated by spaces.",
             "value": ""
         },
         "TO_CHANNEL": {
-            "description": "enter your channel ID(s) here, separate by space, get it from @chnlidbot",
+            "description": "Destination channel ID(s), separated by spaces.",
             "value": ""
+        },
+        "MODE": {
+            "description": "Forwarding mode: live, past, or past_live (history first, then continuous live updates).",
+            "value": "live"
+        },
+        "PAST_START_ID": {
+            "description": "Optional first message ID for past mode. 0 means from the beginning.",
+            "value": "0"
+        },
+        "PAST_END_ID": {
+            "description": "Optional last message ID for past mode. Keep 0 when MODE=past_live.",
+            "value": "0"
+        },
+        "PAST_LIMIT": {
+            "description": "Maximum number of messages per source in past mode. Keep 0 when MODE=past_live.",
+            "value": "0"
+        },
+        "PAST_DELAY": {
+            "description": "Delay in seconds between posts/albums in past mode.",
+            "value": "1"
+        },
+        "DB_PATH": {
+            "description": "SQLite database path. Use a persistent volume path on ephemeral hosts.",
+            "value": "data/forwarding.sqlite3"
         }
     },
     "buildpacks": [
