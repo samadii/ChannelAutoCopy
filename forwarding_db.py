@@ -11,7 +11,6 @@ class ForwardingDatabase:
     def _connect(self):
         self.path.parent.mkdir(parents=True, exist_ok=True)
         connection = sqlite3.connect(str(self.path), timeout=30)
-        connection.execute("PRAGMA journal_mode=WAL")
         connection.execute("PRAGMA busy_timeout=30000")
         return connection
 
@@ -32,6 +31,9 @@ class ForwardingDatabase:
     def initialize(self):
         """Create tables and recover interrupted sends from a previous process."""
         with self._connection() as connection:
+            # WAL is a database-level setting; configure it once at startup,
+            # not on every concurrent worker connection.
+            connection.execute("PRAGMA journal_mode=WAL")
             connection.execute("""
                 CREATE TABLE IF NOT EXISTS forwarded_posts (
                     source_id INTEGER NOT NULL,
