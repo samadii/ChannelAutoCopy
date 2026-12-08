@@ -1,6 +1,6 @@
-import sqlite3
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from forwarding_db import ForwardingDatabase
@@ -43,6 +43,32 @@ class ForwardingDatabaseTests(unittest.TestCase):
         self.assertTrue(self.database.claim(-1001, "message:12", -1002))
         self.database.initialize()
         self.assertTrue(self.database.claim(-1001, "message:12", -1002))
+
+    def test_only_one_concurrent_worker_can_claim_an_album(self):
+        def claim():
+            database = ForwardingDatabase(self.db_path)
+            return database.claim(-1001, "album:987654", -1002)
+
+        with ThreadPoolExecutor(max_workers=8) as executor:
+            results = list(executor.map(lambda _: claim(), range(8)))
+
+        self.assertEqual(sum(results), 1)
+
+    def test_past_progress_is_persisted(self):
+        self.assertIsNone(self.database.get_past_progress(-1001, "start=0;end=0;limit=0"))
+        self.database.save_past_progress(-1001, "start=0;end=0;limit=0", 250, 250)
+
+        self.assertEqual(
+            self.database.get_past_progress(-1001, "start=0;end=0;limit=0"),
+            {"last_message_id": 250, "scanned_messages": 250},
+        )
+
+    def test_different_past_scan_settings_have_separate_cursors(self):
+        self.database.save_past_progress(-1001, "start=0;end=0;limit=0", 250, 250)
+
+        self.assertIsNone(
+            self.database.get_past_progress(-1001, "start=100;end=0;limit=0")
+        )
 
 
 if __name__ == "__main__":
