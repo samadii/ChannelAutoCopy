@@ -334,6 +334,11 @@ async def main():
         raise ValueError("Past mode settings cannot be negative.")
     if PAST_START_ID and PAST_END_ID and PAST_START_ID > PAST_END_ID:
         raise ValueError("PAST_START_ID cannot be greater than PAST_END_ID.")
+    if MODE == "past_live" and (PAST_END_ID or PAST_LIMIT):
+        raise ValueError(
+            "past_live requires PAST_END_ID=0 and PAST_LIMIT=0 so restarts can "
+            "catch up every message received while the worker was offline."
+        )
 
     database = ForwardingDatabase(DB_PATH)
     database.initialize()
