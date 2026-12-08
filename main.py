@@ -108,19 +108,23 @@ async def send_post(client, messages, destination):
 
 
 async def deliver_post(client, database, source, messages):
-    """Deliver a post to every destination, tracking each destination separately."""
+    """Deliver one logical post; return False if it must be retried before advancing."""
     if not messages or any(getattr(message, "action", None) for message in messages):
-        return
+        return True
 
     key = item_key(messages)
 
     for destination in TO_CHANNELS:
         if not database.claim(source, key, destination):
+            status = database.get_status(source, key, destination)
+            if status == "sent":
+                logging.info("Already sent %s from %s to %s; skipping", key, source, destination)
+                continue
             logging.info(
-                "Already handled or currently processing %s from %s for %s; skipping",
+                "Post %s from %s is currently being processed for %s; pausing scan",
                 key, source, destination,
             )
-            continue
+            return False
 
         try:
             await send_post(client, messages, destination)
@@ -139,37 +143,84 @@ async def deliver_post(client, database, source, messages):
             except Exception as retry_error:
                 database.mark_failed(source, key, destination, retry_error)
                 logging.exception("Retry failed for %s to %s", key, destination)
+                return False
         except Exception as error:
             database.mark_failed(source, key, destination, error)
             logging.exception("Failed to copy %s to destination %s", key, destination)
+            return False
+
+    return True
+
+
+def past_scan_key():
+    """Identify a particular Past scan so changed bounds start a separate cursor."""
+    return f"start={PAST_START_ID};end={PAST_END_ID};limit={PAST_LIMIT}"
 
 
 async def run_past_mode(client, database):
-    """Copy existing messages oldest-first, preserving media albums."""
+    """Copy history oldest-first, resuming from the last fully handled album/post."""
     if await client.is_bot():
         raise RuntimeError(
             "Past mode requires a user session. Telegram bots cannot read channel history."
         )
 
-    for source in FROM_CHANNELS:
-        logging.info("Past mode: reading old messages from %s", source)
+    scan_key = past_scan_key()
 
-        options = {"reverse": True, "limit": PAST_LIMIT or None}
-        if PAST_START_ID > 0:
-            options["min_id"] = PAST_START_ID - 1
+    for source in FROM_CHANNELS:
+        progress = database.get_past_progress(source, scan_key) or {
+            "last_message_id": 0,
+            "scanned_messages": 0,
+        }
+        last_message_id = progress["last_message_id"]
+        scanned_messages = progress["scanned_messages"]
+
+        if PAST_LIMIT and scanned_messages >= PAST_LIMIT:
+            logging.info(
+                "Past mode: source %s already reached PAST_LIMIT (%s messages)",
+                source, PAST_LIMIT,
+            )
+            continue
+
+        logging.info(
+            "Past mode: source %s resumes after message %s (%s/%s messages scanned)",
+            source,
+            last_message_id,
+            scanned_messages,
+            PAST_LIMIT or "unlimited",
+        )
+
+        options = {"reverse": True}
+        min_id = max(PAST_START_ID - 1, last_message_id)
+        if min_id > 0:
+            options["min_id"] = min_id
         if PAST_END_ID > 0:
             options["max_id"] = PAST_END_ID + 1
+        if PAST_LIMIT:
+            options["limit"] = PAST_LIMIT - scanned_messages
 
-        count = 0
         async for group in iter_message_groups(client.iter_messages(source, **options)):
-            await deliver_post(client, database, source, group)
-            count += len(group)
+            if not await deliver_post(client, database, source, group):
+                logging.warning(
+                    "Past scan paused at %s for source %s. It will retry from this post next run.",
+                    item_key(group), source,
+                )
+                break
+
+            last_message_id = max(message.id for message in group)
+            scanned_messages += len(group)
+            database.save_past_progress(
+                source, scan_key, last_message_id, scanned_messages
+            )
+
             if PAST_DELAY > 0:
                 await asyncio.sleep(PAST_DELAY)
+        else:
+            logging.info(
+                "Finished source %s: %s messages scanned; cursor=%s",
+                source, scanned_messages, last_message_id,
+            )
 
-        logging.info("Finished source %s: scanned %s messages", source, count)
-
-    logging.info("Past mode completed.")
+    logging.info("Past mode scan finished.")
 
 
 async def run_live_mode(client, database):
