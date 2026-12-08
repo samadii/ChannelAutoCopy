@@ -4,12 +4,14 @@ A lightweight Telegram channel copier built with Telethon. It copies posts witho
 
 ## Features
 
-- **Live mode:** automatically copies new posts.
-- **Past mode:** copies existing posts, oldest first.
+- **Live mode:** automatically copies new posts and preserves photo/video albums as albums.
+- **Past mode:** copies existing posts oldest-first and keeps album grouping.
 - Multiple source and destination channels.
-- Copies text, photos, and documents (including videos and audio) with captions and text formatting.
-- A failure at one destination does not prevent delivery to other destinations.
-- No database or extra forwarding framework.
+- Copies text, photos, videos, documents, and captions with formatting.
+- SQLite database is created automatically on first run.
+- Prevents reposting items already sent to each destination, including when Past mode is run again.
+- Failed deliveries are retried on the next event or next process start.
+- No database setup or extra database package is required; SQLite is included with Python.
 
 ## Environment variables
 
@@ -17,66 +19,58 @@ A lightweight Telegram channel copier built with Telethon. It copies posts witho
 |---|---:|---:|---|
 | `APP_ID` | Yes | — | Telegram API ID from [my.telegram.org](https://my.telegram.org) |
 | `API_HASH` | Yes | — | Telegram API Hash |
-| `SESSION` | Yes | — | Telethon **user** StringSession |
+| `SESSION` | Yes | — | Telethon user StringSession |
 | `FROM_CHANNEL` | Yes | — | Source channel ID(s), separated by spaces |
 | `TO_CHANNEL` | Yes | — | Destination channel ID(s), separated by spaces |
 | `MODE` | No | `live` | `live` or `past` |
-| `PAST_START_ID` | No | `0` | First message ID to include in past mode; 0 starts from the oldest available post |
+| `PAST_START_ID` | No | `0` | First message ID to include; 0 starts from the oldest available post |
 | `PAST_END_ID` | No | `0` | Last message ID to include; 0 goes to the latest available post |
 | `PAST_LIMIT` | No | `0` | Maximum messages per source; 0 means no limit |
-| `PAST_DELAY` | No | `1` | Delay in seconds between messages in past mode |
+| `PAST_DELAY` | No | `1` | Delay in seconds between posts/albums in Past mode |
+| `DB_PATH` | No | `data/forwarding.sqlite3` | SQLite database file path |
 
-Channel IDs should be separated by spaces, for example:
+Channel IDs are separated by spaces:
 
 ```env
 FROM_CHANNEL=-1001111111111 -1002222222222
 TO_CHANNEL=-1003333333333
 ```
 
-## Run in live mode
-
-Set:
+## Live mode
 
 ```env
 MODE=live
 ```
 
-The worker stays connected and copies new posts as they arrive.
+The worker stays connected and copies new posts. Album messages are collected by Telethon's album event and sent together as one album.
 
-## Run in past mode
-
-Set:
+## Past mode
 
 ```env
 MODE=past
-```
-
-Past mode reads the available history from oldest to newest, copies it to the destination channel(s), and exits when finished.
-
-You can optionally restrict the message ID range:
-
-```env
-MODE=past
-PAST_START_ID=100
-PAST_END_ID=500
+PAST_START_ID=0
+PAST_END_ID=0
 PAST_LIMIT=0
 PAST_DELAY=1
 ```
 
-The start and end IDs are inclusive. The limit applies separately to each source channel.
+Past mode reads history oldest-first. Messages sharing Telegram's album group ID are sent together as one album. The start and end IDs are inclusive.
 
-**Important:** Past mode requires a user StringSession. Telegram bot accounts cannot read a channel's message history. The account must have access to each source channel and permission to post in each destination channel.
+Past mode requires a user StringSession. Telegram bot accounts cannot read channel history. The account must have access to every source channel and permission to post in every destination channel.
 
-## Notes
+## Automatic duplicate prevention
 
-- Run either `live` or `past` in a worker at a time.
-- Running past mode again copies the selected history again; this lightweight version does not keep a database of already copied message IDs.
-- Polls and service messages are skipped.
-- Media albums are copied as individual messages in this initial version.
+The SQLite database is initialized automatically at startup. It records each source post (or album) separately for each destination. Once an item is marked as sent, later Live/Past runs skip it.
+
+The database is deliberately kept local and small. No extra service or manual database creation is needed.
+
+**Persistence is important:** on Railway or another ephemeral host, attach a persistent volume and set `DB_PATH` to a file inside that volume (for example, `/data/forwarding.sqlite3`). Without persistent storage, the database can disappear when the container is replaced, and duplicate protection will be lost.
+
+There is an unavoidable small crash window between Telegram accepting a post and SQLite recording the success. If the process is killed in that exact window, the post may be sent again after restart. Telegram does not provide an idempotency key for ordinary message sends, so absolute exactly-once delivery cannot be guaranteed.
 
 ## Deploy
 
-The repository includes a `Procfile` for worker-based hosting:
+The repository includes a worker Procfile:
 
 ```text
 worker: python3 main.py
@@ -87,3 +81,7 @@ Install dependencies:
 ```bash
 pip install -r requirements.txt
 ```
+
+## CI
+
+GitHub Actions runs on every push and pull request. It uses Python 3.11, installs the requirements, compiles the Python files, and runs the unit tests.
