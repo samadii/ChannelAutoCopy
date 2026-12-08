@@ -82,7 +82,9 @@ Only after the Past scan completes successfully does the queue consumer start. I
 
 If the Past scan fails, the worker does not switch to Live mode. It stops so the next restart can resume from the last successfully completed historical post. The queued in-memory events are rebuilt by the next run's Past scan where they fall within the configured history range.
 
-The queue is held in memory during catch-up. Keep the worker running and ensure the host has enough memory if the source channels are very active. As with all modes, the SQLite database must be on persistent storage to preserve sent records and the Past cursor across restarts.
+For restart-safe catch-up, `past_live` requires `PAST_END_ID=0` and `PAST_LIMIT=0`. A fixed end ID or message limit would leave messages received during a later downtime outside the next Past scan. You can still set `PAST_START_ID` to choose where the initial history scan begins.
+
+The queue is held in memory during catch-up. Keep the worker running and ensure the host has enough memory if the source channels are very active. If the process restarts during catch-up, the in-memory queue is discarded, but the persistent Past cursor lets the next run fetch those messages again from channel history. As with all modes, the SQLite database must be on persistent storage to preserve sent records and the Past cursor across restarts.
 
 ## Automatic duplicate prevention
 
