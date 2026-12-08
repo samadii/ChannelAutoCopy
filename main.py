@@ -195,9 +195,8 @@ async def run_past_mode(client, database):
             options["min_id"] = min_id
         if PAST_END_ID > 0:
             options["max_id"] = PAST_END_ID + 1
-        if PAST_LIMIT:
-            options["limit"] = PAST_LIMIT - scanned_messages
-
+        # Do not pass a message limit to iter_messages: it could cut an album
+        # in half. Stop only after a complete logical post has been handled.
         async for group in iter_message_groups(client.iter_messages(source, **options)):
             if not await deliver_post(client, database, source, group):
                 logging.warning(
@@ -214,6 +213,13 @@ async def run_past_mode(client, database):
 
             if PAST_DELAY > 0:
                 await asyncio.sleep(PAST_DELAY)
+
+            if PAST_LIMIT and scanned_messages >= PAST_LIMIT:
+                logging.info(
+                    "Reached PAST_LIMIT for source %s after a complete post/album (%s messages)",
+                    source, scanned_messages,
+                )
+                break
         else:
             logging.info(
                 "Finished source %s: %s messages scanned; cursor=%s",
