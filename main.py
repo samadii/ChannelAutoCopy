@@ -203,7 +203,7 @@ async def run_past_mode(client, database):
                     "Past scan paused at %s for source %s. It will retry from this post next run.",
                     item_key(group), source,
                 )
-                break
+                return False
 
             last_message_id = max(message.id for message in group)
             scanned_messages += len(group)
@@ -227,6 +227,7 @@ async def run_past_mode(client, database):
             )
 
     logging.info("Past mode scan finished.")
+    return True
 
 
 async def run_live_mode(client, database):
