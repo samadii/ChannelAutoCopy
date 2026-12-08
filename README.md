@@ -10,7 +10,7 @@ A lightweight Telegram channel copier built with Telethon. It copies posts witho
 - Copies text, photos, videos, documents, and captions with formatting.
 - SQLite database is created automatically on first run.
 - Prevents reposting items already sent to each destination, including when Past mode is run again.
-- Failed deliveries are retried on the next event or next process start.
+- Failed deliveries are recorded and can be retried automatically when the same post is scanned again in Past mode.
 - No database setup or extra database package is required; SQLite is included with Python.
 
 ## Environment variables
