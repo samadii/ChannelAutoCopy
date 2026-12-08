@@ -100,19 +100,27 @@ The database is deliberately kept local and small. No extra service or manual da
 
 There is an unavoidable small crash window between Telegram accepting a post and SQLite recording the success. If the process is killed in that exact window, the post may be sent again after restart. Telegram does not provide an idempotency key for ordinary message sends, so absolute exactly-once delivery cannot be guaranteed.
 
-## Deploy
+## Local Deploying
 
-The repository includes a worker Procfile:
+1. Clone the repo
+   ```
+   git clone https://github.com/samadii/ChannelAutoCopy
+   ```
 
-```text
-worker: python3 main.py
-```
+2. Enter the directory
+   ```
+   cd ChannelAutoCopy
+   ```
+  
+3. Install all requirements using pip.
+   ```
+   pip3 install -r requirements.txt
+   ```
 
-Install dependencies:
-
-```bash
-pip install -r requirements.txt
-```
+4. Run the file
+   ```
+   python3 main.py
+   ```
 
 ## CI
 
