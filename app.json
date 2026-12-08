@@ -39,8 +39,12 @@
             "value": "0"
         },
         "PAST_DELAY": {
-            "description": "Delay in seconds between messages in past mode.",
+            "description": "Delay in seconds between posts/albums in past mode.",
             "value": "1"
+        },
+        "DB_PATH": {
+            "description": "SQLite database path. Use a persistent volume path on ephemeral hosts.",
+            "value": "data/forwarding.sqlite3"
         }
     },
     "buildpacks": [
