@@ -6,6 +6,7 @@ A lightweight Telegram channel copier built with Telethon. It copies posts witho
 
 - **Live mode:** automatically copies new posts and preserves photo/video albums as albums.
 - **Past mode:** copies existing posts oldest-first and keeps album grouping.
+- **Past + Live mode:** buffers new posts while historical messages are copied, then processes the buffer and continues in Live mode without a handoff gap.
 - **Resumable Past mode:** saves a per-source scan cursor in SQLite and resumes after the last fully handled post/album following a restart.
 - Multiple source and destination channels.
 - Copies text, photos, videos, documents, and captions with formatting.
@@ -23,7 +24,7 @@ A lightweight Telegram channel copier built with Telethon. It copies posts witho
 | `SESSION` | Yes | — | Telethon user StringSession |
 | `FROM_CHANNEL` | Yes | — | Source channel ID(s), separated by spaces |
 | `TO_CHANNEL` | Yes | — | Destination channel ID(s), separated by spaces |
-| `MODE` | No | `live` | `live` or `past` |
+| `MODE` | No | `live` | `live`, `past`, or `past_live` |
 | `PAST_START_ID` | No | `0` | First message ID to include; 0 starts from the oldest available post |
 | `PAST_END_ID` | No | `0` | Last message ID to include; 0 goes to the latest post |
 | `PAST_LIMIT` | No | `0` | Maximum messages per source for this scan; 0 means no limit |
@@ -64,6 +65,24 @@ If a post fails for any destination, the cursor does not move past it. The next 
 `PAST_LIMIT` counts Telegram messages, not albums. Its count is preserved across restarts for the same scan settings.
 
 Past mode requires a user StringSession. Telegram bot accounts cannot read channel history. The account must have access to every source channel and permission to post in every destination channel.
+
+## Past + Live mode
+
+```env
+MODE=past_live
+PAST_START_ID=0
+PAST_END_ID=0
+PAST_LIMIT=0
+PAST_DELAY=1
+```
+
+This mode registers the Live event handlers before starting the Past scan. New standalone posts and complete albums arriving during the historical scan are held in an in-memory queue, while Past mode continues using its persistent SQLite resume cursor.
+
+Only after the Past scan completes successfully does the queue consumer start. It processes the captured posts sequentially, then keeps consuming new posts as they arrive. The same database duplicate protection applies during both phases, so a post observed by both the history iterator and the Live event handler is sent only once per destination.
+
+If the Past scan fails, the worker does not switch to Live mode. It stops so the next restart can resume from the last successfully completed historical post. The queued in-memory events are rebuilt by the next run's Past scan where they fall within the configured history range.
+
+The queue is held in memory during catch-up. Keep the worker running and ensure the host has enough memory if the source channels are very active. As with all modes, the SQLite database must be on persistent storage to preserve sent records and the Past cursor across restarts.
 
 ## Automatic duplicate prevention
 
