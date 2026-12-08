@@ -31,11 +31,11 @@
             "value": "0"
         },
         "PAST_END_ID": {
-            "description": "Optional last message ID for past mode. 0 means up to the latest post.",
+            "description": "Optional last message ID for past mode. Keep 0 when MODE=past_live.",
             "value": "0"
         },
         "PAST_LIMIT": {
-            "description": "Maximum number of messages per source in past mode. 0 means unlimited.",
+            "description": "Maximum number of messages per source in past mode. Keep 0 when MODE=past_live.",
             "value": "0"
         },
         "PAST_DELAY": {
