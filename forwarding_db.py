@@ -1,4 +1,4 @@
-"""Small SQLite store for automatic duplicate prevention."""
+"""SQLite storage for forwarding deduplication and resumable Past scans."""
 import sqlite3
 from contextlib import contextmanager
 from pathlib import Path
@@ -16,9 +16,11 @@ class ForwardingDatabase:
         return connection
 
     @contextmanager
-    def _connection(self):
+    def _connection(self, immediate=False):
         connection = self._connect()
         try:
+            if immediate:
+                connection.execute("BEGIN IMMEDIATE")
             yield connection
             connection.commit()
         except Exception:
@@ -28,7 +30,7 @@ class ForwardingDatabase:
             connection.close()
 
     def initialize(self):
-        """Create the database automatically and recover interrupted attempts."""
+        """Create tables and recover interrupted sends from a previous process."""
         with self._connection() as connection:
             connection.execute("""
                 CREATE TABLE IF NOT EXISTS forwarded_posts (
@@ -43,8 +45,16 @@ class ForwardingDatabase:
                     PRIMARY KEY (source_id, item_key, destination_id)
                 )
             """)
-            # A process may have stopped while sending. Retry these rows on the
-            # next start; see README for the unavoidable send/DB atomicity caveat.
+            connection.execute("""
+                CREATE TABLE IF NOT EXISTS past_progress (
+                    source_id INTEGER NOT NULL,
+                    scan_key TEXT NOT NULL,
+                    last_message_id INTEGER NOT NULL DEFAULT 0,
+                    scanned_messages INTEGER NOT NULL DEFAULT 0,
+                    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    PRIMARY KEY (source_id, scan_key)
+                )
+            """)
             connection.execute("""
                 UPDATE forwarded_posts
                 SET status='failed',
@@ -54,33 +64,30 @@ class ForwardingDatabase:
             """)
 
     def claim(self, source_id, item_key, destination_id):
-        """Atomically reserve a post unless it has already been sent/in progress."""
+        """Atomically claim a new/failed item; concurrent workers cannot both claim it."""
+        with self._connection(immediate=True) as connection:
+            cursor = connection.execute(
+                """INSERT INTO forwarded_posts
+                       (source_id, item_key, destination_id, status, attempts)
+                   VALUES (?, ?, ?, 'processing', 1)
+                   ON CONFLICT(source_id, item_key, destination_id) DO UPDATE SET
+                       status='processing',
+                       attempts=forwarded_posts.attempts + 1,
+                       last_error=NULL,
+                       updated_at=CURRENT_TIMESTAMP
+                   WHERE forwarded_posts.status='failed'""",
+                (int(source_id), item_key, int(destination_id)),
+            )
+            return cursor.rowcount == 1
+
+    def get_status(self, source_id, item_key, destination_id):
         with self._connection() as connection:
             row = connection.execute(
                 """SELECT status FROM forwarded_posts
                    WHERE source_id=? AND item_key=? AND destination_id=?""",
                 (int(source_id), item_key, int(destination_id)),
             ).fetchone()
-
-            if row and row[0] in ("sent", "processing"):
-                return False
-
-            if row:
-                connection.execute(
-                    """UPDATE forwarded_posts
-                       SET status='processing', attempts=attempts+1,
-                           last_error=NULL, updated_at=CURRENT_TIMESTAMP
-                       WHERE source_id=? AND item_key=? AND destination_id=?""",
-                    (int(source_id), item_key, int(destination_id)),
-                )
-            else:
-                connection.execute(
-                    """INSERT INTO forwarded_posts
-                       (source_id, item_key, destination_id, status, attempts)
-                       VALUES (?, ?, ?, 'processing', 1)""",
-                    (int(source_id), item_key, int(destination_id)),
-                )
-            return True
+            return row[0] if row else None
 
     def mark_sent(self, source_id, item_key, destination_id):
         with self._connection() as connection:
@@ -101,10 +108,33 @@ class ForwardingDatabase:
             )
 
     def is_sent(self, source_id, item_key, destination_id):
+        return self.get_status(source_id, item_key, destination_id) == "sent"
+
+    def get_past_progress(self, source_id, scan_key):
         with self._connection() as connection:
             row = connection.execute(
-                """SELECT 1 FROM forwarded_posts
-                   WHERE source_id=? AND item_key=? AND destination_id=? AND status='sent'""",
-                (int(source_id), item_key, int(destination_id)),
+                """SELECT last_message_id, scanned_messages FROM past_progress
+                   WHERE source_id=? AND scan_key=?""",
+                (int(source_id), scan_key),
             ).fetchone()
-            return row is not None
+            if row is None:
+                return None
+            return {"last_message_id": row[0], "scanned_messages": row[1]}
+
+    def save_past_progress(self, source_id, scan_key, last_message_id, scanned_messages):
+        with self._connection() as connection:
+            connection.execute(
+                """INSERT INTO past_progress
+                       (source_id, scan_key, last_message_id, scanned_messages)
+                   VALUES (?, ?, ?, ?)
+                   ON CONFLICT(source_id, scan_key) DO UPDATE SET
+                       last_message_id=excluded.last_message_id,
+                       scanned_messages=excluded.scanned_messages,
+                       updated_at=CURRENT_TIMESTAMP""",
+                (
+                    int(source_id),
+                    scan_key,
+                    int(last_message_id),
+                    int(scanned_messages),
+                ),
+            )
