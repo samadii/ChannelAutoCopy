@@ -230,13 +230,13 @@ async def run_past_mode(client, database):
     return True
 
 
-async def run_live_mode(client, database):
-    """Wait for new standalone messages and complete albums."""
+def register_live_handlers(client, on_post):
+    """Register handlers for standalone posts and complete Telegram albums."""
     async def new_message_handler(event):
-        await deliver_post(client, database, event.chat_id, [event.message])
+        await on_post(event.chat_id, [event.message])
 
     async def album_handler(event):
-        await deliver_post(client, database, event.chat_id, list(event.messages))
+        await on_post(event.chat_id, list(event.messages))
 
     client.add_event_handler(
         new_message_handler,
@@ -251,8 +251,74 @@ async def run_live_mode(client, database):
         events.Album(chats=FROM_CHANNELS),
     )
 
+
+async def consume_live_queue(queue, client, database):
+    """Deliver queued live posts sequentially after the Past scan has completed."""
+    while True:
+        source, messages = await queue.get()
+        try:
+            if not await deliver_post(client, database, source, messages):
+                logging.error(
+                    "Live queue delivery failed for %s from %s; it remains retryable in SQLite",
+                    item_key(messages), source,
+                )
+        finally:
+            queue.task_done()
+
+
+async def run_live_mode(client, database):
+    """Wait for new standalone messages and complete albums."""
+    async def on_post(source, messages):
+        await deliver_post(client, database, source, messages)
+
+    register_live_handlers(client, on_post)
     logging.info("Live mode started. Waiting for new channel posts...")
     await client.run_until_disconnected()
+
+
+async def run_past_live_mode(client, database):
+    """Capture live updates during history catch-up, then drain them and stay live."""
+    if await client.is_bot():
+        raise RuntimeError(
+            "Past + Live mode requires a user session. Telegram bots cannot read channel history."
+        )
+
+    live_queue = asyncio.Queue()
+
+    async def queue_post(source, messages):
+        # The event loop serializes queue insertion and the transition to the
+        # consumer, so posts received during Past are never dropped at handoff.
+        await live_queue.put((source, messages))
+
+    # Register first: new posts are buffered while the history scan is running.
+    register_live_handlers(client, queue_post)
+    logging.info(
+        "Past + Live mode: capturing new posts while historical messages are copied."
+    )
+
+    completed = await run_past_mode(client, database)
+    if not completed:
+        raise RuntimeError(
+            "Past scan could not complete. Live handoff was not started; "
+            "restart the worker to resume Past mode safely."
+        )
+
+    logging.info(
+        "Past scan completed. Switching to Live mode with %s queued post(s).",
+        live_queue.qsize(),
+    )
+    consumer = asyncio.create_task(
+        consume_live_queue(live_queue, client, database),
+        name="past-live-queue-consumer",
+    )
+    try:
+        await client.run_until_disconnected()
+    finally:
+        consumer.cancel()
+        try:
+            await consumer
+        except asyncio.CancelledError:
+            pass
 
 
 async def main():
@@ -262,8 +328,8 @@ async def main():
         raise RuntimeError("FROM_CHANNEL and TO_CHANNEL must not be empty.")
     if set(FROM_CHANNELS).intersection(TO_CHANNELS):
         raise ValueError("A channel cannot be both a source and a destination.")
-    if MODE not in ("live", "past"):
-        raise ValueError("MODE must be either 'live' or 'past'.")
+    if MODE not in ("live", "past", "past_live"):
+        raise ValueError("MODE must be 'live', 'past', or 'past_live'.")
     if PAST_START_ID < 0 or PAST_END_ID < 0 or PAST_LIMIT < 0 or PAST_DELAY < 0:
         raise ValueError("Past mode settings cannot be negative.")
     if PAST_START_ID and PAST_END_ID and PAST_START_ID > PAST_END_ID:
@@ -278,6 +344,8 @@ async def main():
         logging.info("Connected to Telegram. SQLite database: %s", DB_PATH)
         if MODE == "past":
             await run_past_mode(client, database)
+        elif MODE == "past_live":
+            await run_past_live_mode(client, database)
         else:
             await run_live_mode(client, database)
     finally:
