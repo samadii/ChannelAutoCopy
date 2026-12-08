@@ -1,5 +1,6 @@
 """Small SQLite store for automatic duplicate prevention."""
 import sqlite3
+from contextlib import contextmanager
 from pathlib import Path
 
 
@@ -14,9 +15,21 @@ class ForwardingDatabase:
         connection.execute("PRAGMA busy_timeout=30000")
         return connection
 
+    @contextmanager
+    def _connection(self):
+        connection = self._connect()
+        try:
+            yield connection
+            connection.commit()
+        except Exception:
+            connection.rollback()
+            raise
+        finally:
+            connection.close()
+
     def initialize(self):
         """Create the database automatically and recover interrupted attempts."""
-        with self._connect() as connection:
+        with self._connection() as connection:
             connection.execute("""
                 CREATE TABLE IF NOT EXISTS forwarded_posts (
                     source_id INTEGER NOT NULL,
@@ -42,7 +55,7 @@ class ForwardingDatabase:
 
     def claim(self, source_id, item_key, destination_id):
         """Atomically reserve a post unless it has already been sent/in progress."""
-        with self._connect() as connection:
+        with self._connection() as connection:
             row = connection.execute(
                 """SELECT status FROM forwarded_posts
                    WHERE source_id=? AND item_key=? AND destination_id=?""",
@@ -70,7 +83,7 @@ class ForwardingDatabase:
             return True
 
     def mark_sent(self, source_id, item_key, destination_id):
-        with self._connect() as connection:
+        with self._connection() as connection:
             connection.execute(
                 """UPDATE forwarded_posts
                    SET status='sent', last_error=NULL, updated_at=CURRENT_TIMESTAMP
@@ -79,7 +92,7 @@ class ForwardingDatabase:
             )
 
     def mark_failed(self, source_id, item_key, destination_id, error):
-        with self._connect() as connection:
+        with self._connection() as connection:
             connection.execute(
                 """UPDATE forwarded_posts
                    SET status='failed', last_error=?, updated_at=CURRENT_TIMESTAMP
@@ -88,7 +101,7 @@ class ForwardingDatabase:
             )
 
     def is_sent(self, source_id, item_key, destination_id):
-        with self._connect() as connection:
+        with self._connection() as connection:
             row = connection.execute(
                 """SELECT 1 FROM forwarded_posts
                    WHERE source_id=? AND item_key=? AND destination_id=? AND status='sent'""",
